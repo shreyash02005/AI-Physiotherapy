@@ -1,15 +1,11 @@
 // ============================================================
-// VIZO — Dashboard Tab
+// VIZO — Home (dashboard)
 // ============================================================
 import React, { useMemo } from 'react';
-import {
-  Dumbbell, Activity, ArrowUp, PersonStanding, Move, Footprints,
-  Target, Flame, Zap, Clock,
-} from 'lucide-react';
+import { Clock, Play } from 'lucide-react';
 import { EXERCISES } from './constants.js';
-import { getGrade, formatDate } from './utils.js';
-
-const ICON_MAP = { Dumbbell, Activity, ArrowUp, PersonStanding, Move, Footprints };
+import { formatDate } from './utils.js';
+import { ExerciseCard, TierBadge, plural } from './ui.jsx';
 
 export default function DashboardTab({ state, dispatch }) {
   const { sessionHistory, settings, customReps, customSets } = state;
@@ -31,8 +27,8 @@ export default function DashboardTab({ state, dispatch }) {
         if (diff <= 1) { currentStreak++; checkDate = sessDate; } else break;
       }
     }
-    const totalExercises = sessionHistory.reduce((s, h) => s + (h.totalReps || 0), 0);
-    return { totalSessions, avgForm, currentStreak, totalExercises };
+    const totalReps = sessionHistory.reduce((s, h) => s + (h.totalReps || 0), 0);
+    return { totalSessions, avgForm, currentStreak, totalReps };
   }, [sessionHistory]);
 
   const improvement = useMemo(() => {
@@ -45,125 +41,117 @@ export default function DashboardTab({ state, dispatch }) {
   }, [sessionHistory]);
 
   const recentSessions = useMemo(() => [...sessionHistory].reverse().slice(0, 5), [sessionHistory]);
+  const lastExercise = useMemo(() => {
+    const last = sessionHistory[sessionHistory.length - 1];
+    return last ? EXERCISES.find((e) => e.id === last.exerciseId) : null;
+  }, [sessionHistory]);
 
   const startExercise = (exercise) => {
     dispatch({ type: 'SELECT_EXERCISE', payload: exercise });
     dispatch({ type: 'START_SESSION' });
   };
 
-  const statCards = [
-    { icon: Dumbbell, label: 'GLOBAL TOTAL', sublabel: 'Total Sessions', value: stats.totalSessions, iconColor: '#34d399', iconBg: 'rgba(16, 185, 129, 0.1)' },
-    { icon: Target, label: 'PRECISION', sublabel: 'Avg Form Score', value: `${stats.avgForm}%`, iconColor: '#2dd4bf', iconBg: 'rgba(20, 184, 166, 0.1)' },
-    { icon: Zap, label: 'CONSISTENCY', sublabel: 'Current Streak', value: `${stats.currentStreak} Days`, iconColor: '#fbbf24', iconBg: 'rgba(245, 158, 11, 0.1)' },
-    { icon: Activity, label: 'VOLUME', sublabel: 'Exercises Completed', value: stats.totalExercises, iconColor: '#22d3ee', iconBg: 'rgba(6, 182, 212, 0.1)' },
+  const statItems = [
+    { label: 'Sessions', value: stats.totalSessions },
+    { label: 'Average form score', value: stats.totalSessions ? `${stats.avgForm}%` : '–' },
+    { label: 'Day streak', value: plural(stats.currentStreak, 'day') },
+    { label: 'Total reps', value: stats.totalReps },
   ];
 
   return (
-    <div style={{ padding: '2rem 2.5rem 5rem', maxWidth: '1440px', margin: '0 auto' }}>
-      {/* Hero Section */}
-      <section className="glass-card" style={{ padding: '3rem', marginBottom: '2.5rem', position: 'relative', overflow: 'hidden', borderRadius: '1.5rem' }}>
-        <div style={{ position: 'absolute', top: '-20%', right: '-10%', width: '50%', height: '150%', background: 'rgba(16, 185, 129, 0.06)', borderRadius: '50%', filter: 'blur(80px)' }} />
-        <div style={{ position: 'relative', zIndex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#4edea3', animation: 'pulse-glow 2s infinite' }} />
-            <span style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.2em', color: '#4edea3' }}>
-              AI Personal Therapy Live
-            </span>
-          </div>
-          <h1 className="font-headline" style={{ fontSize: 'clamp(2rem, 4vw, 3.5rem)', fontWeight: 900, letterSpacing: '-0.02em', color: 'var(--gb-text)', marginBottom: '0.75rem', lineHeight: 1.1 }}>
-            Welcome back, <span className="text-gradient">{userName}</span>
-          </h1>
-          <p style={{ color: 'var(--gb-text-dim)', fontSize: '1rem', maxWidth: '540px' }}>
-            {improvement !== null && improvement > 0 ? `Your form accuracy improved by ${improvement}% recently. ` : ''}
-            Ready to start your daily recovery routine?
-          </p>
+    <div className="page">
+      {/* Greeting + the one main action */}
+      <section aria-labelledby="greeting" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <h1 id="greeting" className="h1">Welcome back, {userName}</h1>
+        <p className="lede">
+          {improvement !== null && improvement > 0
+            ? `Your average form score is up ${improvement} points on your earlier sessions.`
+            : sessionHistory.length === 0
+              ? 'Pick an exercise, prop your phone up where it can see your whole body, and VIZO will count your reps.'
+              : 'Ready for today’s exercises?'}
+        </p>
+        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+          {lastExercise ? (
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => startExercise(lastExercise)}>
+              <Play size={18} fill="currentColor" aria-hidden="true" />
+              Start {lastExercise.name} again
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={`btn btn-lg ${lastExercise ? 'btn-secondary' : 'btn-primary'}`}
+            onClick={() => dispatch({ type: 'SET_TAB', payload: 'exercises' })}
+          >
+            Choose an exercise
+          </button>
         </div>
+        <p className="note" role="note">
+          VIZO is not medical advice. Check with your physiotherapist or doctor before starting any exercise programme.
+        </p>
       </section>
 
-      {/* Stats Cards */}
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '2.5rem' }}>
-        {statCards.map(({ icon: Icon, label, sublabel, value, iconColor, iconBg }, i) => (
-          <div key={i} className="stat-card stat-card-shimmer animate-fade-in-up" style={{ animationDelay: `${i * 0.08}s` }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <div style={{ width: 40, height: 40, borderRadius: '0.75rem', background: iconBg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon size={20} color={iconColor} />
-              </div>
-              <span style={{ fontSize: '0.6rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em', color: 'var(--gb-text-muted)' }}>{label}</span>
+      {/* Stats */}
+      <section className="section" aria-labelledby="stats-title">
+        <h2 id="stats-title" className="visually-hidden">Your progress</h2>
+        <dl className="grid grid-stats">
+          {statItems.map(({ label, value }) => (
+            <div key={label} className="card card-tight stat">
+              <dt className="stat-label">{label}</dt>
+              <dd className="stat-value">{value}</dd>
             </div>
-            <p className="font-headline" style={{ fontSize: '1.75rem', fontWeight: 900, color: 'var(--gb-text)', lineHeight: 1, marginBottom: '0.25rem' }}>{value}</p>
-            <span style={{ fontSize: '0.75rem', color: 'var(--gb-text-dim)' }}>{sublabel}</span>
-          </div>
-        ))}
+          ))}
+        </dl>
       </section>
 
-      {/* Quick Start + Recent Activity */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: '2rem' }}>
-        {/* Quick Start */}
-        <section>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-            <h2 className="section-title">Quick Start Session</h2>
-            <button onClick={() => dispatch({ type: 'SET_TAB', payload: 'exercises' })} style={{ fontSize: '0.875rem', fontWeight: 600, color: '#4edea3', background: 'none', border: 'none', cursor: 'pointer' }}>
-              View Library →
+      <div className="grid grid-split section">
+        {/* Exercises */}
+        <section aria-labelledby="start-title">
+          <div className="section-head">
+            <h2 id="start-title" className="h2">Start an exercise</h2>
+            <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: 'SET_TAB', payload: 'exercises' })}>
+              Change sets and reps
             </button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
-            {EXERCISES.map((ex) => {
-              const IconComp = ICON_MAP[ex.icon] || Activity;
-              return (
-                <div key={ex.id} className="exercise-card">
-                  <div style={{ marginBottom: '0.75rem' }}>
-                    <IconComp size={22} color="var(--gb-text-dim)" />
-                  </div>
-                  <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--gb-text)', marginBottom: '0.25rem' }}>{ex.name}</h3>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--gb-text-muted)', marginBottom: '1rem' }}>
-                    {customSets} Sets | {customReps} Reps
-                  </p>
-                  <button className="btn-start" onClick={() => startExercise(ex)}>Start</button>
-                </div>
-              );
-            })}
+          <div className="grid grid-cards">
+            {EXERCISES.map((ex) => (
+              <ExerciseCard key={ex.id} exercise={ex} sets={customSets} reps={customReps} onStart={startExercise} />
+            ))}
           </div>
         </section>
 
-        {/* Recent Activity */}
-        <section>
-          <h2 className="section-title" style={{ marginBottom: '1.5rem' }}>Recent Activity</h2>
-          <div className="glass-card" style={{ padding: '1.25rem', borderRadius: '1rem' }}>
-            {recentSessions.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '2rem 0' }}>
-                <Clock size={32} color="var(--gb-text-muted)" style={{ margin: '0 auto 0.75rem' }} />
-                <p style={{ color: 'var(--gb-text-dim)', fontSize: '0.875rem' }}>No sessions yet.</p>
-                <p style={{ color: 'var(--gb-text-muted)', fontSize: '0.75rem', marginTop: '0.25rem' }}>Start your first exercise to see activity here.</p>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                {recentSessions.map((sess, i) => {
-                  const grade = getGrade(sess.avgScore || 0);
-                  return (
-                    <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem', borderRadius: '0.75rem', transition: 'background 0.2s' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#4edea3' }} />
-                        <div>
-                          <p style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gb-text)' }}>{sess.exercise}</p>
-                          <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)' }}>{formatDate(sess.date)} • {sess.totalReps || 0} Reps</p>
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#4edea3' }}>{sess.avgScore || 0}%</span>
-                        <p style={{ fontSize: '0.6rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--gb-text-muted)' }}>Formscore</p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+        {/* Recent activity */}
+        <section aria-labelledby="recent-title">
+          <div className="section-head">
+            <h2 id="recent-title" className="h2">Recent activity</h2>
+            {recentSessions.length > 0 && (
+              <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: 'SET_TAB', payload: 'history' })}>
+                See all
+              </button>
             )}
           </div>
-          {/* Bio-Tip */}
-          <div className="glass-card" style={{ padding: '1.25rem', marginTop: '1rem', borderRadius: '1rem' }}>
-            <h4 style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--gb-text)', marginBottom: '0.5rem' }}>Daily Bio-Tip</h4>
-            <p style={{ fontSize: '0.75rem', color: 'var(--gb-text-dim)', lineHeight: 1.6 }}>
-              Increasing your hydration by 500ml today can improve muscle elasticity for your next session.
-            </p>
+          <div className="card">
+            {recentSessions.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '1.5rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}>
+                <Clock size={28} aria-hidden="true" className="text-muted" />
+                <p className="text-dim">No sessions yet.</p>
+                <p className="small text-muted">Finish an exercise and it will show up here.</p>
+              </div>
+            ) : (
+              <ul className="list">
+                {recentSessions.map((sess, i) => (
+                  <li key={i} className="list-row">
+                    <div>
+                      <p style={{ fontWeight: 600 }}>{sess.exercise}</p>
+                      <p className="small text-muted">{formatDate(sess.date)}, {plural(sess.totalReps || 0, 'rep')}</p>
+                    </div>
+                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem' }}>
+                      <span className="nums" style={{ fontWeight: 700 }}>{sess.avgScore || 0}%</span>
+                      <TierBadge score={sess.avgScore || 0} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
       </div>

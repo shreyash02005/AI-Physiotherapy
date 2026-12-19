@@ -1,47 +1,99 @@
 // ============================================================
-// VIZO — Settings Tab
+// VIZO — Settings
+// Changes are kept locally and applied with Save (UPDATE_SETTINGS), as before.
 // ============================================================
-import React, { useState } from 'react';
-import { User, Dumbbell, Volume2, Camera, Accessibility, Database, Save, RotateCcw, Trash2, Download, Check } from 'lucide-react';
+import React, { useId, useMemo, useState } from 'react';
+import { Save, RotateCcw, Trash2, Download, Check, AlertCircle } from 'lucide-react';
 import { DEFAULT_SETTINGS } from './constants.js';
+import { Switch, NumberField, validateNumber, plural } from './ui.jsx';
 
-function Toggle({ value, onChange }) {
+const NUMBER_FIELDS = [
+  { key: 'defaultReps', label: 'Reps per set', min: 3, max: 30, hint: '3 to 30' },
+  { key: 'defaultSets', label: 'Sets', min: 1, max: 10, hint: '1 to 10' },
+  { key: 'restDuration', label: 'Rest between sets (seconds)', min: 10, max: 120, hint: '10 to 120 seconds' },
+];
+
+function Section({ title, description, children }) {
+  const id = useId();
   return (
-    <button className={`toggle-switch ${value ? 'on' : 'off'}`} onClick={onChange}>
-      <div className="toggle-knob" />
-    </button>
+    <section className="card" aria-labelledby={id} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div>
+        <h2 id={id} className="h2">{title}</h2>
+        {description && <p className="small text-dim" style={{ marginTop: '0.25rem' }}>{description}</p>}
+      </div>
+      {children}
+    </section>
   );
 }
 
-function SettingsSection({ icon: Icon, title, children }) {
+function Slider({ label, value, min, max, step = 1, display, valueText, onChange }) {
+  const id = useId();
   return (
-    <div className="glass-card" style={{ padding: '1.5rem', borderRadius: '1rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-        <Icon size={20} color="#4edea3" />
-        <h2 style={{ fontWeight: 700, color: 'var(--gb-text)' }}>{title}</h2>
+    <div className="field">
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem' }}>
+        <label htmlFor={id} className="field-label">{label}</label>
+        <span className="nums" style={{ fontWeight: 700, color: 'var(--gb-primary)' }} aria-hidden="true">{display}</span>
       </div>
-      {children}
+      <input id={id} type="range" min={min} max={max} step={step} value={value} aria-valuetext={valueText} onChange={(e) => onChange(Number(e.target.value))} />
     </div>
   );
 }
 
+const toText = (s) => Object.fromEntries(NUMBER_FIELDS.map(({ key }) => [key, String(s[key])]));
+
 export default function SettingsTab({ state, dispatch }) {
   const settings = state.settings || DEFAULT_SETTINGS;
   const [local, setLocal] = useState({ ...settings });
+  // Number fields hold raw text so a half-typed value can show an error instead of jumping
+  const [numText, setNumText] = useState(() => toText(settings));
   const [saved, setSaved] = useState(false);
+  const nameId = useId();
+  const resolutionId = useId();
+  const facingId = useId();
 
-  const update = (key, value) => { setLocal(p => ({ ...p, [key]: value })); setSaved(false); };
+  const update = (key, value) => { setLocal((p) => ({ ...p, [key]: value })); setSaved(false); };
+  const updateNum = (key, text) => { setNumText((p) => ({ ...p, [key]: text })); setSaved(false); };
+
+  const errors = useMemo(() => {
+    const e = {};
+    NUMBER_FIELDS.forEach(({ key, min, max }) => { const msg = validateNumber(numText[key], min, max); if (msg) e[key] = msg; });
+    if (!String(local.userName ?? '').trim()) e.userName = 'Enter a name, or keep “User”.';
+    return e;
+  }, [numText, local.userName]);
+  const errorCount = Object.keys(errors).length;
+
+  const draft = useMemo(() => {
+    const d = { ...local, userName: String(local.userName ?? '').trim() };
+    NUMBER_FIELDS.forEach(({ key }) => { if (!errors[key]) d[key] = Number(numText[key]); });
+    return d;
+  }, [local, numText, errors]);
+
+  const isDirty = useMemo(
+    () => Object.keys({ ...settings, ...draft }).some((k) => draft[k] !== settings[k]) ||
+      NUMBER_FIELDS.some(({ key }) => numText[key] !== String(settings[key])),
+    [draft, settings, numText]
+  );
 
   const handleSave = () => {
-    dispatch({ type: 'UPDATE_SETTINGS', payload: local });
+    if (errorCount > 0 || !isDirty) return;
+    dispatch({ type: 'UPDATE_SETTINGS', payload: draft });
+    setLocal(draft);
+    setNumText(toText(draft));
     setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setTimeout(() => setSaved(false), 2500);
   };
 
-  const handleReset = () => { setLocal({ ...DEFAULT_SETTINGS }); dispatch({ type: 'UPDATE_SETTINGS', payload: DEFAULT_SETTINGS }); };
+  const handleDiscard = () => { setLocal({ ...settings }); setNumText(toText(settings)); };
+
+  const handleReset = () => {
+    if (!window.confirm('Reset all settings to their defaults? Your workout history is not affected.')) return;
+    setLocal({ ...DEFAULT_SETTINGS });
+    setNumText(toText(DEFAULT_SETTINGS));
+    dispatch({ type: 'UPDATE_SETTINGS', payload: DEFAULT_SETTINGS });
+  };
 
   const handleClearHistory = () => {
-    if (window.confirm('Clear all session history? This cannot be undone.')) dispatch({ type: 'CLEAR_HISTORY' });
+    if (window.confirm('Delete all workout history from this device? This cannot be undone.')) dispatch({ type: 'CLEAR_HISTORY' });
   };
 
   const handleExport = () => {
@@ -52,139 +104,168 @@ export default function SettingsTab({ state, dispatch }) {
   };
 
   return (
-    <div style={{ padding: '2rem 2.5rem 5rem', maxWidth: '720px', margin: '0 auto' }}>
-      {/* Header */}
-      <section style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2rem' }}>
+    <div className="page" style={{ maxWidth: '760px' }}>
+      <header className="page-header">
         <div>
-          <h1 className="font-headline" style={{ fontSize: '2rem', fontWeight: 900, color: 'var(--gb-text)', marginBottom: '0.5rem' }}>Settings</h1>
-          <p style={{ color: 'var(--gb-text-dim)' }}>Customize your therapy experience.</p>
+          <h1 className="h1">Settings</h1>
+          <p className="lede">Saved on this device only.</p>
         </div>
-        <button className={saved ? '' : 'btn-gradient'} onClick={handleSave}
-          style={{
-            display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1.5rem', borderRadius: '0.75rem', fontSize: '0.875rem', fontWeight: 700, cursor: 'pointer',
-            ...(saved ? { background: 'rgba(52, 211, 153, 0.15)', color: '#34d399', border: '1px solid rgba(52, 211, 153, 0.3)' } : {}),
-          }}>
-          {saved ? <Check size={16} /> : <Save size={16} />}
-          {saved ? 'Saved!' : 'Save'}
-        </button>
-      </section>
+      </header>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-        {/* Profile */}
-        <SettingsSection icon={User} title="Profile">
-          <label style={{ fontSize: '0.875rem', color: 'var(--gb-text-dim)', display: 'block', marginBottom: '0.5rem' }}>Display Name</label>
-          <input type="text" value={local.userName} onChange={(e) => update('userName', e.target.value)}
-            style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.75rem', background: 'var(--gb-surface-container)', border: '1px solid var(--gb-outline-dim)', color: 'var(--gb-text)', fontSize: '0.875rem', outline: 'none' }} />
-          <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)', marginTop: '0.5rem' }}>Shown on the dashboard greeting.</p>
-        </SettingsSection>
+      <form
+        noValidate
+        onSubmit={(e) => { e.preventDefault(); handleSave(); }}
+        style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}
+      >
+        <Section title="Profile">
+          <div className="field">
+            <label htmlFor={nameId} className="field-label">Display name</label>
+            <input
+              id={nameId}
+              className="input"
+              type="text"
+              autoComplete="nickname"
+              maxLength={40}
+              value={local.userName}
+              aria-invalid={!!errors.userName}
+              aria-describedby={`${nameId}-msg`}
+              onChange={(e) => update('userName', e.target.value)}
+            />
+            {errors.userName ? (
+              <p id={`${nameId}-msg`} className="field-error"><AlertCircle size={16} aria-hidden="true" />{errors.userName}</p>
+            ) : (
+              <p id={`${nameId}-msg`} className="field-hint">Used in the greeting on the Home screen.</p>
+            )}
+          </div>
+        </Section>
 
-        {/* Workout Defaults */}
-        <SettingsSection icon={Dumbbell} title="Workout Defaults">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            {[
-              { label: 'Default Repetitions', key: 'defaultReps', min: 3, max: 30, suffix: '' },
-              { label: 'Default Sets', key: 'defaultSets', min: 1, max: 10, suffix: '' },
-              { label: 'Rest Duration (seconds)', key: 'restDuration', min: 10, max: 120, suffix: 's' },
-            ].map(({ label, key, min, max, suffix }) => (
-              <div key={key}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <label style={{ fontSize: '0.875rem', color: 'var(--gb-text-dim)' }}>{label}</label>
-                  <span style={{ color: '#4edea3', fontWeight: 700 }}>{local[key]}{suffix}</span>
-                </div>
-                <input type="range" min={min} max={max} value={local[key]} onChange={(e) => update(key, parseInt(e.target.value))} />
-              </div>
+        <Section title="Workout defaults" description="Used whenever you start a new workout. You can still change sets and reps on the Exercises screen.">
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(13rem, 1fr))', gap: '1.25rem' }}>
+            {NUMBER_FIELDS.map(({ key, label, min, max, hint }) => (
+              <NumberField key={key} label={label} hint={hint} value={numText[key]} min={min} max={max} onChange={(t) => updateNum(key, t)} />
             ))}
           </div>
-        </SettingsSection>
+        </Section>
 
-        {/* Audio */}
-        <SettingsSection icon={Volume2} title="Audio Coach">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Section title="Voice coach" description="Spoken rep counts and form tips during exercises.">
+          <Switch
+            label="Voice coach"
+            description="When off, VIZO stays silent. You can also mute it during a workout."
+            checked={!!local.audioEnabled}
+            onChange={(v) => update('audioEnabled', v)}
+          />
+          <Slider
+            label="Volume"
+            min={0} max={100}
+            value={Math.round(local.audioVolume * 100)}
+            display={`${Math.round(local.audioVolume * 100)}%`}
+            valueText={`${Math.round(local.audioVolume * 100)} percent`}
+            onChange={(v) => update('audioVolume', v / 100)}
+          />
+          <Slider
+            label="Speaking speed"
+            min={5} max={20}
+            value={Math.round(local.audioSpeed * 10)}
+            display={`${local.audioSpeed}×`}
+            valueText={`${local.audioSpeed} times normal speed`}
+            onChange={(v) => update('audioSpeed', v / 10)}
+          />
+        </Section>
+
+        <Section title="Camera">
+          <div className="field">
+            <label htmlFor={resolutionId} className="field-label">Video quality</label>
+            <select id={resolutionId} className="select" value={local.cameraResolution} onChange={(e) => update('cameraResolution', e.target.value)} aria-describedby={`${resolutionId}-hint`}>
+              <option value="640x480">Low (640 × 480), best for older phones</option>
+              <option value="1280x720">Standard (1280 × 720)</option>
+              <option value="1920x1080">High (1920 × 1080)</option>
+            </select>
+            <p id={`${resolutionId}-hint`} className="field-hint">Higher quality can make tracking slower on some devices.</p>
+          </div>
+          <fieldset className="field" style={{ border: 'none' }}>
+            <legend id={facingId} className="field-label" style={{ marginBottom: '0.375rem' }}>Which camera</legend>
+            <div className="segmented" role="radiogroup" aria-labelledby={facingId}>
+              {[
+                { value: 'user', label: 'Front (selfie)' },
+                { value: 'environment', label: 'Back' },
+              ].map((opt) => (
+                <label key={opt.value}>
+                  <input
+                    type="radio"
+                    name="cameraFacing"
+                    value={opt.value}
+                    checked={local.cameraFacing === opt.value}
+                    onChange={() => update('cameraFacing', opt.value)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </Section>
+
+        <Section title="Display">
+          <div>
+            <Switch label="High contrast" description="Brighter text and stronger borders." checked={!!local.highContrast} onChange={(v) => update('highContrast', v)} />
+            <Switch label="Larger text" description="Makes all text 10% bigger." checked={!!local.largerText} onChange={(v) => update('largerText', v)} />
+          </div>
+        </Section>
+
+        <Section title="Your data" description={`${plural(state.sessionHistory.length, 'workout')} stored on this device, in plain text.`}>
+          <ul className="list">
+            <li className="list-row">
               <div>
-                <p style={{ fontSize: '0.875rem', color: 'var(--gb-text)' }}>AI Voice Coach</p>
-                <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)', marginTop: '0.125rem' }}>Spoken cues during exercises</p>
+                <p style={{ fontWeight: 600 }}>Export</p>
+                <p className="small text-muted">Download your settings and history as a JSON file.</p>
               </div>
-              <Toggle value={local.audioEnabled} onChange={() => update('audioEnabled', !local.audioEnabled)} />
-            </div>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                <label style={{ fontSize: '0.875rem', color: 'var(--gb-text-dim)' }}>Volume</label>
-                <span style={{ color: '#4edea3', fontWeight: 700 }}>{Math.round(local.audioVolume * 100)}%</span>
-              </div>
-              <input type="range" min="0" max="100" value={Math.round(local.audioVolume * 100)} onChange={(e) => update('audioVolume', parseInt(e.target.value) / 100)} />
-            </div>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                <label style={{ fontSize: '0.875rem', color: 'var(--gb-text-dim)' }}>Speech Speed</label>
-                <span style={{ color: '#4edea3', fontWeight: 700 }}>{local.audioSpeed}x</span>
-              </div>
-              <input type="range" min="5" max="20" value={Math.round(local.audioSpeed * 10)} onChange={(e) => update('audioSpeed', parseInt(e.target.value) / 10)} />
-            </div>
-          </div>
-        </SettingsSection>
-
-        {/* Camera */}
-        <SettingsSection icon={Camera} title="Camera">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div>
-              <label style={{ fontSize: '0.875rem', color: 'var(--gb-text-dim)', display: 'block', marginBottom: '0.5rem' }}>Preferred Resolution</label>
-              <select value={local.cameraResolution} onChange={(e) => update('cameraResolution', e.target.value)}
-                style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.75rem', fontSize: '0.875rem', outline: 'none' }}>
-                <option value="640x480">640 × 480 (SD)</option>
-                <option value="1280x720">1280 × 720 (HD)</option>
-                <option value="1920x1080">1920 × 1080 (Full HD)</option>
-              </select>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <button type="button" className="btn btn-secondary" onClick={handleExport}>
+                <Download size={16} aria-hidden="true" />Export
+              </button>
+            </li>
+            <li className="list-row">
               <div>
-                <p style={{ fontSize: '0.875rem', color: 'var(--gb-text)' }}>Front Camera (Selfie)</p>
-                <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)', marginTop: '0.125rem' }}>Toggle to use rear camera</p>
+                <p style={{ fontWeight: 600 }}>Reset settings</p>
+                <p className="small text-muted">Put every setting back to its default. History is kept.</p>
               </div>
-              <Toggle value={local.cameraFacing === 'user'} onChange={() => update('cameraFacing', local.cameraFacing === 'user' ? 'environment' : 'user')} />
-            </div>
-          </div>
-        </SettingsSection>
+              <button type="button" className="btn btn-secondary" onClick={handleReset}>
+                <RotateCcw size={16} aria-hidden="true" />Reset
+              </button>
+            </li>
+            <li className="list-row">
+              <div>
+                <p style={{ fontWeight: 600 }}>Delete history</p>
+                <p className="small text-muted">Remove every saved workout. This cannot be undone.</p>
+              </div>
+              <button type="button" className="btn btn-danger" onClick={handleClearHistory} disabled={state.sessionHistory.length === 0}>
+                <Trash2 size={16} aria-hidden="true" />Delete
+              </button>
+            </li>
+          </ul>
+        </Section>
 
-        {/* Accessibility */}
-        <SettingsSection icon={Accessibility} title="Accessibility">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {[
-              { label: 'High Contrast Mode', desc: 'Increase contrast for better visibility', key: 'highContrast' },
-              { label: 'Larger Text', desc: 'Increase base font size', key: 'largerText' },
-            ].map(({ label, desc, key }) => (
-              <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--gb-text)' }}>{label}</p>
-                  <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)', marginTop: '0.125rem' }}>{desc}</p>
-                </div>
-                <Toggle value={local[key]} onChange={() => update(key, !local[key])} />
-              </div>
-            ))}
+        {/* Save bar: sticks to the bottom while there are unsaved changes */}
+        <div className="save-bar" style={isDirty || saved ? undefined : { position: 'static', boxShadow: 'none' }}>
+          <p role="status" aria-live="polite" className="small" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {saved ? (
+              <><Check size={16} aria-hidden="true" style={{ color: 'var(--gb-good)' }} />Settings saved</>
+            ) : errorCount > 0 ? (
+              <><AlertCircle size={16} aria-hidden="true" style={{ color: 'var(--gb-poor)' }} />Fix {plural(errorCount, 'field')} to save</>
+            ) : isDirty ? (
+              'You have unsaved changes'
+            ) : (
+              <span className="text-muted">No changes</span>
+            )}
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {isDirty && (
+              <button type="button" className="btn btn-secondary" onClick={handleDiscard}>Discard</button>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={!isDirty || errorCount > 0}>
+              <Save size={16} aria-hidden="true" />Save changes
+            </button>
           </div>
-        </SettingsSection>
-
-        {/* Data Management */}
-        <SettingsSection icon={Database} title="Data Management">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {[
-              { label: 'Export Data', desc: 'Download all sessions as JSON', action: handleExport, btnText: 'Export', btnIcon: Download, style: { background: 'transparent', border: '1px solid rgba(78,222,163,0.3)', color: '#4edea3' } },
-              { label: 'Reset Settings', desc: 'Restore default values', action: handleReset, btnText: 'Reset', btnIcon: RotateCcw, style: { background: 'transparent', border: '1px solid var(--gb-outline-dim)', color: 'var(--gb-text-dim)' } },
-              { label: 'Clear History', desc: `${state.sessionHistory.length} sessions stored`, action: handleClearHistory, btnText: 'Clear All', btnIcon: Trash2, style: { background: 'rgba(251,113,133,0.1)', border: '1px solid rgba(251,113,133,0.3)', color: '#fb7185' } },
-            ].map(({ label, desc, action, btnText, btnIcon: BtnIcon, style: btnStyle }, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem', borderRadius: '0.75rem', background: 'rgba(15, 31, 24, 0.5)' }}>
-                <div>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--gb-text)' }}>{label}</p>
-                  <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)', marginTop: '0.125rem' }}>{desc}</p>
-                </div>
-                <button onClick={action} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem', borderRadius: '0.75rem', fontSize: '0.875rem', fontWeight: 600, cursor: 'pointer', ...btnStyle }}>
-                  <BtnIcon size={14} /> {btnText}
-                </button>
-              </div>
-            ))}
-          </div>
-        </SettingsSection>
-      </div>
+        </div>
+      </form>
     </div>
   );
 }

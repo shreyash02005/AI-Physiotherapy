@@ -1,163 +1,141 @@
 // ============================================================
-// VIZO — Rest Timer Screen
+// VIZO — Rest between sets
 // ============================================================
-import React, { useEffect } from 'react';
-import { Heart, Wind, Zap, ArrowLeft } from 'lucide-react';
-import { getScoreColor } from './utils.js';
+import React, { useEffect, useState } from 'react';
+import { Pause, Play, SkipForward, X } from 'lucide-react';
+import { RepChips, TierBadge, TierLegend } from './ui.jsx';
 
 export default function RestScreen({ state, dispatch }) {
-  const { restTime, currentSet, customSets, setHistory } = state;
+  const { restTime, currentSet, customSets, setHistory, selectedExercise } = state;
   const lastSet = setHistory[setHistory.length - 1];
   const totalRestDuration = state.settings?.restDuration || 30;
+  // UI-only: pausing just stops the ticking; the reducer is unchanged
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    document.title = `Rest · ${selectedExercise?.name || 'Workout'} · VIZO`;
+  }, [selectedExercise]);
 
   // Countdown timer
   useEffect(() => {
     if (restTime <= 0) {
       dispatch({ type: 'END_REST' });
-      return;
+      return undefined;
     }
+    if (paused) return undefined;
     const interval = setInterval(() => {
       dispatch({ type: 'TICK_REST' });
     }, 1000);
     return () => clearInterval(interval);
-  }, [restTime, dispatch]);
+  }, [restTime, paused, dispatch]);
 
   const minutes = Math.floor(restTime / 60);
   const seconds = restTime % 60;
   const timeStr = `${minutes}:${seconds.toString().padStart(2, '0')}`;
   const progress = ((totalRestDuration - restTime) / totalRestDuration) * 100;
-  const circumference = 2 * Math.PI * 140;
+  const r = 46;
+  const circumference = 2 * Math.PI * r;
   const dashOffset = circumference - (progress / 100) * circumference;
+  const nextSet = currentSet + 1;
+  const gettingReady = !paused && restTime <= 3;
+
+  // Announce only a few moments, not every second
+  const announcement = paused
+    ? 'Rest timer paused'
+    : restTime === 10
+      ? '10 seconds of rest left'
+      : restTime === 3
+        ? `Get ready. Set ${nextSet} starts in 3 seconds`
+        : '';
+
+  const handleEnd = () => {
+    if (window.confirm('End this workout now? The sets you finished will be saved.')) {
+      dispatch({ type: 'RESET' });
+    }
+  };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--gb-bg)' }}>
-      {/* Top Nav */}
-      <header className="navbar">
-        <nav style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2.5rem', height: '64px', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <button onClick={() => dispatch({ type: 'RESET' })} style={{ color: 'var(--gb-text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}>
-              <ArrowLeft size={24} />
-            </button>
-            <span className="text-gradient font-headline" style={{ fontSize: '1.25rem', fontWeight: 700 }}>
-              VIZO
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', fontWeight: 600, fontSize: '0.875rem' }}>
-            <span style={{ color: 'var(--gb-primary)', borderBottom: '2px solid var(--gb-primary)', paddingBottom: '0.25rem' }}>RESTING</span>
-          </div>
-        </nav>
+    <>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <span className="brand">VIZO</span>
+          <button type="button" className="btn btn-secondary" onClick={handleEnd}>
+            <X size={18} aria-hidden="true" />
+            End workout
+          </button>
+        </div>
       </header>
 
-      <main style={{ paddingTop: '64px', minHeight: '100vh', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        {/* Background Glow */}
-        <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
-          <div className="timer-glow" style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '600px', height: '600px', opacity: 0.6 }} />
-        </div>
+      <main className="page" style={{ maxWidth: '40rem', display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+        <div className="visually-hidden" aria-live="polite" aria-atomic="true">{announcement}</div>
 
-        <section style={{ maxWidth: '896px', width: '100%', padding: '3rem 1.5rem', position: 'relative', zIndex: 10, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-          {/* Heading */}
-          <div style={{ marginBottom: '3rem' }}>
-            <h1 className="font-headline" style={{ fontSize: 'clamp(2.5rem, 5vw, 3.5rem)', fontWeight: 900, color: 'var(--gb-text)', marginBottom: '0.75rem', letterSpacing: '-0.02em' }}>
-              Rest Period
-            </h1>
-            <p style={{ color: 'var(--gb-primary)', fontWeight: 600, fontSize: '1.125rem' }}>Set {currentSet} of {customSets} completed!</p>
-          </div>
+        <header style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
+          <h1 className="h1">Rest</h1>
+          <p className="lede" style={{ margin: '0 auto' }}>
+            {selectedExercise?.name}: set {currentSet} of {customSets} done.
+          </p>
+        </header>
 
-          {/* Timer Circle */}
-          <div style={{ position: 'relative', width: '320px', height: '320px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '4rem' }}>
-            <svg style={{ position: 'absolute', width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+          <div className="rest-ring" role="timer" aria-label={`${minutes} minutes ${seconds} seconds of rest left`}>
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <circle cx="50" cy="50" r={r} fill="none" stroke="var(--gb-surface-highest)" strokeWidth="5" />
               <circle
-                cx="50%" cy="50%" r="140" fill="transparent"
-                stroke="rgba(40, 56, 49, 0.3)" strokeWidth="8"
-              />
-              <circle
-                cx="50%" cy="50%" r="140" fill="transparent"
-                stroke="url(#rest-grad)" strokeWidth="12"
+                cx="50" cy="50" r={r} fill="none"
+                stroke={paused ? 'var(--gb-ok)' : 'var(--gb-primary)'}
+                strokeWidth="5"
+                strokeLinecap="round"
                 strokeDasharray={circumference}
                 strokeDashoffset={dashOffset}
-                strokeLinecap="round"
-                style={{ transition: 'stroke-dashoffset 1s linear' }}
               />
-              <defs>
-                <linearGradient id="rest-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#10b981" />
-                  <stop offset="100%" stopColor="#4edea3" />
-                </linearGradient>
-              </defs>
             </svg>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-              <span className="font-headline" style={{ fontSize: '7rem', fontWeight: 900, color: 'var(--gb-text)', lineHeight: 1 }}>
-                {timeStr}
-              </span>
-              <span style={{ color: 'var(--gb-text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.3em', fontSize: '0.875rem', marginTop: '0.5rem' }}>Remaining</span>
+            <div style={{ textAlign: 'center' }} aria-hidden="true">
+              <div className="rest-time">{timeStr}</div>
+              <div className="small text-dim">{paused ? 'Paused' : 'left'}</div>
             </div>
           </div>
 
-          {/* Scorecard */}
-          {lastSet && (
-            <div className="glass-panel" style={{ width: '100%', maxWidth: '672px', padding: '2rem', borderRadius: '2rem', marginBottom: '2.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-                <h2 style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em', color: 'var(--gb-text-muted)' }}>Last Set Scorecard</h2>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--gb-primary)', background: 'rgba(16, 185, 129, 0.1)', padding: '0.25rem 0.75rem', borderRadius: '999px' }}>
-                  <Zap size={14} /> AI ANALYZED
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '1rem' }}>
-                {lastSet.repScores.map((score, i) => {
-                  const color = getScoreColor(score);
-                  // color object has bg, text, border keys (defined in utils.js)
-                  // but we need actual hex/rgba for our direct style approach
-                  // utils.js colors: good: { bg: 'bg-emerald-500/15', text: 'text-emerald-400', border: 'border-emerald-500/30' }
-                  // Since we can't easily map those to hex in components, I'll rely on the CSS classes defined in index.css
-                  return (
-                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', padding: '0.75rem', background: 'rgba(3, 17, 11, 0.3)', borderRadius: '1rem' }}>
-                      <span style={{ fontSize: '0.625rem', color: 'var(--gb-text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Rep {i + 1}</span>
-                      <div className={score >= 85 ? 'score-bg-good score-good' : score >= 70 ? 'score-bg-ok score-ok' : 'score-bg-bad score-bad'}
-                        style={{ width: '3rem', height: '3rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', fontWeight: 700, fontSize: '0.875rem' }}>
-                        {score}%
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          <p className="text-dim" style={{ textAlign: 'center', minHeight: '1.5em', fontWeight: gettingReady ? 700 : 400, color: gettingReady ? 'var(--gb-primary)' : undefined }}>
+            {gettingReady
+              ? `Get ready: set ${nextSet} starts in ${restTime}`
+              : paused
+                ? 'Timer paused. Resume when you’re ready.'
+                : `Set ${nextSet} starts automatically when the timer ends.`}
+          </p>
 
-          {/* Motivational Message */}
-          <div style={{ marginBottom: '3rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--gb-text)' }}>
-              {lastSet && lastSet.avgScore >= 85
-                ? 'Great form! Keep up the intensity 💪'
-                : lastSet && lastSet.avgScore >= 70
-                ? 'Good effort! Focus on technique 👍'
-                : 'Keep pushing! You\'ve got this 🔥'}
-            </div>
-            <p style={{ color: 'var(--gb-text-muted)', maxWidth: '384px', margin: '0 auto', fontSize: '0.875rem' }}>
-              Take deep breaths and focus on muscle recovery for the final push.
-            </p>
-          </div>
-
-          {/* Skip Rest */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1.5rem', width: '100%' }}>
-            <button
-              onClick={() => dispatch({ type: 'END_REST' })}
-              style={{ padding: '1rem 3rem', background: 'transparent', border: '2px solid rgba(78, 222, 163, 0.4)', borderRadius: '1rem', color: 'var(--gb-primary)', fontWeight: 700, cursor: 'pointer', transition: 'all 0.3s' }}
-            >
-              Skip Rest
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => dispatch({ type: 'END_REST' })}>
+              <SkipForward size={18} aria-hidden="true" />
+              Start set {nextSet} now
             </button>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '2rem', color: 'var(--gb-text-muted)', fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em' }}>
+            <button type="button" className="btn btn-secondary btn-lg" onClick={() => setPaused((p) => !p)} aria-pressed={paused}>
+              {paused ? <Play size={18} aria-hidden="true" /> : <Pause size={18} aria-hidden="true" />}
+              {paused ? 'Resume timer' : 'Pause timer'}
+            </button>
+          </div>
+        </div>
+
+        {lastSet && (
+          <section className="card" aria-labelledby="last-set-title" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+              <h2 id="last-set-title" className="h2">Set {lastSet.setNumber}</h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Heart size={16} color="var(--gb-primary)" />
-                <span>Recovery</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Wind size={16} color="var(--gb-primary)" />
-                <span>Breathe</span>
+                <span className="nums" style={{ fontWeight: 700 }}>Average {lastSet.avgScore}%</span>
+                <TierBadge score={lastSet.avgScore} />
               </div>
             </div>
-          </div>
-        </section>
+            {lastSet.repScores.length > 0 ? (
+              <>
+                <h3 className="small text-dim" style={{ fontFamily: 'var(--font-ui)' }}>Form score for each rep</h3>
+                <RepChips scores={lastSet.repScores} />
+                <TierLegend />
+              </>
+            ) : (
+              <p className="text-dim">No reps were counted in this set.</p>
+            )}
+          </section>
+        )}
       </main>
-    </div>
+    </>
   );
 }
