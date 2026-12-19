@@ -2,7 +2,7 @@
 // VIZO — Main App Component
 // ============================================================
 
-import React, { useReducer, useRef } from 'react';
+import React, { useEffect, useReducer, useRef } from 'react';
 import { INITIAL_STATE } from './constants.js';
 import { sessionReducer } from './reducer.js';
 import { cancelAllSpeech, enableSpeech } from './utils.js';
@@ -24,6 +24,15 @@ export default function App() {
   const frameScoresRef = useRef([]);
   const formScoreRef = useRef(0);
   const compensationAlertRef = useRef(null);
+
+  // Apply accessibility settings as classes on <html>, so CSS in index.css handles them
+  const highContrast = !!state.settings?.highContrast;
+  const largerText = !!state.settings?.largerText;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('high-contrast', highContrast);
+    root.classList.toggle('larger-text', largerText);
+  }, [highContrast, largerText]);
 
   // Helper to stop camera
   const stopCamera = () => {

@@ -2,7 +2,7 @@
 // VIZO — Session State Reducer
 // ============================================================
 
-import { INITIAL_STATE, DEFAULT_SETTINGS } from './constants.js';
+import { INITIAL_STATE, DEFAULT_SETTINGS, STORAGE_KEYS } from './constants.js';
 
 // Persist to localStorage
 function saveToStorage(key, value) {
@@ -169,7 +169,7 @@ export function sessionReducer(state, action) {
 
     case 'UPDATE_SETTINGS': {
       const newSettings = { ...state.settings, ...action.payload };
-      saveToStorage('gb_settings', newSettings);
+      saveToStorage(STORAGE_KEYS.settings, newSettings);
       return {
         ...state,
         settings: newSettings,
@@ -201,7 +201,7 @@ export function sessionReducer(state, action) {
         : state.sessionHistory;
 
       // Persist session history
-      saveToStorage('gb_sessionHistory', newSessionHistory);
+      saveToStorage(STORAGE_KEYS.sessionHistory, newSessionHistory);
 
       return {
         ...INITIAL_STATE,
@@ -209,12 +209,15 @@ export function sessionReducer(state, action) {
         bestStreak: state.bestStreak,
         bestAvgScore: state.bestAvgScore,
         settings: state.settings,
+        // Back to the saved defaults, not the values read at page load
+        customReps: state.settings?.defaultReps ?? INITIAL_STATE.customReps,
+        customSets: state.settings?.defaultSets ?? INITIAL_STATE.customSets,
         tab: state.tab,
       };
     }
 
     case 'CLEAR_HISTORY': {
-      saveToStorage('gb_sessionHistory', []);
+      saveToStorage(STORAGE_KEYS.sessionHistory, []);
       return {
         ...state,
         sessionHistory: [],

@@ -126,29 +126,47 @@ let speechQueue = [];
 let isSpeaking = false;
 let currentUtterance = null;
 let speechStopped = false;
+let speechWatchdog = null;
+
+// Some browsers never fire onend/onerror (for example when the tab is
+// backgrounded or the voice engine stalls). After this long, give up on the
+// current utterance so the queue keeps moving.
+const SPEECH_TIMEOUT_MS = 10000;
+
+function clearSpeechWatchdog() {
+  if (speechWatchdog) {
+    clearTimeout(speechWatchdog);
+    speechWatchdog = null;
+  }
+}
 
 function processSpeechQueue() {
   if (speechStopped || isSpeaking || speechQueue.length === 0) return;
   const { text, volume, rate } = speechQueue.shift();
-  
-  currentUtterance = new SpeechSynthesisUtterance(text);
-  currentUtterance.rate = rate || 1.0;
-  currentUtterance.pitch = 1.0;
-  currentUtterance.volume = volume || 0.8;
-  
-  currentUtterance.onend = () => {
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = rate || 1.0;
+  utterance.pitch = 1.0;
+  utterance.volume = volume || 0.8;
+
+  // Finish this utterance once, whichever comes first: onend, onerror or the timeout.
+  // A late event from an utterance that already finished is ignored.
+  const finish = () => {
+    if (currentUtterance !== utterance) return;
+    clearSpeechWatchdog();
     isSpeaking = false;
     currentUtterance = null;
     processSpeechQueue();
   };
-  currentUtterance.onerror = () => {
-    isSpeaking = false;
-    currentUtterance = null;
-    processSpeechQueue();
-  };
-  
+
+  utterance.onend = finish;
+  utterance.onerror = finish;
+
+  currentUtterance = utterance;
   isSpeaking = true;
-  window.speechSynthesis.speak(currentUtterance);
+  clearSpeechWatchdog();
+  speechWatchdog = setTimeout(finish, SPEECH_TIMEOUT_MS);
+  window.speechSynthesis.speak(utterance);
 }
 
 /**
@@ -159,6 +177,9 @@ export function speak(text, priority = 2, muted = false, volume = 0.8, rate = 1.
   if (muted || speechStopped || typeof window === 'undefined' || !window.speechSynthesis) return;
 
   if (priority === 1) {
+    // Drop the current utterance first, so its cancel-triggered onerror is ignored
+    currentUtterance = null;
+    clearSpeechWatchdog();
     window.speechSynthesis.cancel();
     isSpeaking = false;
     speechQueue = [{ text, priority, volume, rate }];
@@ -179,6 +200,7 @@ export function cancelAllSpeech() {
   speechQueue = [];
   isSpeaking = false;
   currentUtterance = null;
+  clearSpeechWatchdog();
   if (typeof window !== 'undefined' && window.speechSynthesis) {
     window.speechSynthesis.cancel();
   }
@@ -192,6 +214,25 @@ export function enableSpeech() {
   speechStopped = false;
   speechQueue = [];
   isSpeaking = false;
+  currentUtterance = null;
+  clearSpeechWatchdog();
+}
+
+// One shared AudioContext for all chimes. Browsers limit how many contexts a
+// page may open, and each one holds audio hardware until closed.
+let sharedAudioContext = null;
+
+function getAudioContext() {
+  if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    sharedAudioContext = new Ctor();
+  }
+  // A context created before a user gesture starts "suspended"
+  if (sharedAudioContext.state === 'suspended') {
+    sharedAudioContext.resume().catch(() => {});
+  }
+  return sharedAudioContext;
 }
 
 /**
@@ -199,7 +240,8 @@ export function enableSpeech() {
  */
 export function playChime(type = 'success') {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = getAudioContext();
+    if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
