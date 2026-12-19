@@ -11,7 +11,9 @@
 
 ## 🌟 Overview
 
-**VIZO** is a premium, real-time physical therapy assistant designed to guide users through rehabilitation and strengthening exercises with medical-grade precision. Using advanced Computer Vision via **MediaPipe Pose Landmarker**, VIZO tracks skeletal movement directly in the browser to provide instant form correction, rep counting, and performance analytics.
+**VIZO** is a real-time physical therapy assistant designed to guide users through rehabilitation and strengthening exercises. Using Computer Vision via **MediaPipe Pose Landmarker**, VIZO tracks skeletal movement directly in the browser to provide form feedback, rep counting, and performance analytics. Form scoring is experimental and has not been clinically validated.
+
+> **Disclaimer:** VIZO is not medical advice. Check with your physiotherapist or doctor before starting any exercise programme.
 
 With **Dynamic Side Detection**, VIZO automatically identifies which limb you are using, eliminating the need for manual configuration and ensuring a seamless workout experience.
 
@@ -19,7 +21,7 @@ With **Dynamic Side Detection**, VIZO automatically identifies which limb you ar
 
 ## ✨ Key Features
 
-- **🛡️ Real-time Form Scoring**: proprietary algorithm calculates a 0-100% score for every repetition based on joint angles and stability.
+- **🛡️ Real-time Form Scoring**: calculates a 0-100% score for every repetition based on joint angles. Form scoring is experimental and has not been clinically validated.
 - **🔄 Snappy Rep Counting**: Hybrid state-machine logic with 4° hysteresis for high-precision movement detection.
 - **🌓 Dynamic Side Detection**: Intelligent visibility sensing automatically tracks either the left or right side based on camera orientation.
 - **🔈 Audio Coaching**: Real-time Text-to-Speech (TTS) guidance for corrections like "Keep your elbows tucked" or "Slow down."
@@ -63,17 +65,26 @@ Real-time checks for common biomechanical errors:
 ### Installation
 1. Clone the repository:
    ```bash
-   git clone https://github.com/[your-repo]/VIZO.git
-   cd VIZO
+   git clone https://github.com/shreyash02005/AI-Physiotherapy.git
+   cd AI-Physiotherapy
    ```
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 3. Launch the development server:
    ```bash
    npm run dev
    ```
+
+`npm run dev` and `npm run build` first copy the MediaPipe WASM runtime from `node_modules/@mediapipe/tasks-vision` into `public/mediapipe/wasm` (see `scripts/copy-mediapipe-wasm.mjs`), so it is served from the app itself rather than a CDN. Only the pose model is downloaded from `storage.googleapis.com`.
+
+### Deploying
+The production build adds a Content-Security-Policy `<meta>` tag (see `vite.config.js`). Browsers ignore `frame-ancestors` in a meta tag, so set this HTTP header on your host to stop other sites from framing the app:
+
+```
+Content-Security-Policy: frame-ancestors 'none'
+```
 
 ---
 
@@ -92,14 +103,14 @@ Real-time checks for common biomechanical errors:
 
 ## 🛠️ Tech Stack
 
-- **Frontend**: React 18, Vite
+- **Frontend**: React 19, Vite
 - **Styling**: Tailwind CSS v4 (Custom Obsidian Kinetic Theme)
 - **AI/ML**: Google MediaPipe Pose (WASM)
 - **Icons**: Lucide React
 - **Charts**: Recharts
-- **State Management**: React `useReducer` + `Context API`
+- **State Management**: React `useReducer`, with state passed down as props
 
 ---
 
 ## 📜 License
-*Project created for Personal/Educational purposes. Built by [Your Name].*
+*Project created for Personal/Educational purposes. Built by [shreyash02005](https://github.com/shreyash02005).*

@@ -2,8 +2,8 @@
 // VIZO — Exercise Configurations & Constants
 // ============================================================
 
-// MediaPipe CDN URLs
-export const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+// MediaPipe pose model. The JS and WASM runtime are bundled from the pinned
+// @mediapipe/tasks-vision npm package; only this model file is fetched remotely.
 export const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 // Landmark connections for skeleton drawing
@@ -235,6 +235,36 @@ export const DEFAULT_SETTINGS = {
   largerText: false,
 };
 
+// localStorage keys. Read and write must use these same names.
+export const STORAGE_KEYS = {
+  settings: 'vizo_settings',
+  sessionHistory: 'vizo_sessionHistory',
+};
+
+// Older builds wrote to these keys. Read once, copied to the new key, then removed.
+const LEGACY_STORAGE_KEYS = {
+  settings: 'gb_settings',
+  sessionHistory: 'gb_sessionHistory',
+};
+
+// One-time migration: if the new key has never been written, copy the
+// old "gb_" value across. A new key that holds an empty list (for example
+// after "Clear History") counts as written, so old data is not brought back.
+function migrateLegacyKey(name) {
+  try {
+    const newKey = STORAGE_KEYS[name];
+    const oldKey = LEGACY_STORAGE_KEYS[name];
+    if (localStorage.getItem(newKey) !== null) return;
+    const oldValue = localStorage.getItem(oldKey);
+    if (oldValue === null) return;
+    JSON.parse(oldValue); // only migrate valid JSON
+    localStorage.setItem(newKey, oldValue);
+    localStorage.removeItem(oldKey);
+  } catch {
+    // localStorage unavailable or old value unreadable; leave it alone
+  }
+}
+
 // Load persisted data from localStorage
 function loadFromStorage(key, fallback) {
   try {
@@ -245,13 +275,20 @@ function loadFromStorage(key, fallback) {
   }
 }
 
+migrateLegacyKey('settings');
+migrateLegacyKey('sessionHistory');
+
+// Merge with defaults so settings saved by an older build still get any new keys
+const initialSettings = { ...DEFAULT_SETTINGS, ...loadFromStorage(STORAGE_KEYS.settings, {}) };
+
 // Initial reducer state
 export const INITIAL_STATE = {
   screen: 'home',
   tab: 'dashboard',
   selectedExercise: null,
-  customReps: 12,
-  customSets: 3,
+  // Start from the saved "Default Repetitions / Sets", so they survive a reload
+  customReps: initialSettings.defaultReps,
+  customSets: initialSettings.defaultSets,
   currentSet: 0,
   currentRep: 0,
   repScores: [],
@@ -260,9 +297,9 @@ export const INITIAL_STATE = {
   streak: 0,
   bestStreak: 0,
   bestAvgScore: 0,
-  sessionHistory: loadFromStorage('vizo_sessionHistory', []),
+  sessionHistory: loadFromStorage(STORAGE_KEYS.sessionHistory, []),
   isMuted: false,
   restTime: 30,
   cameraError: null,
-  settings: loadFromStorage('vizo_settings', DEFAULT_SETTINGS),
+  settings: initialSettings,
 };

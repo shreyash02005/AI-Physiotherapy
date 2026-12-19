@@ -1,16 +1,73 @@
 // ============================================================
-// VIZO — History Tab
+// VIZO — History
 // ============================================================
-import React, { useMemo, useState } from 'react';
-import { Clock, Calendar, Target, Dumbbell, ChevronDown, ChevronUp, TrendingUp, AlertTriangle, Award } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { getGrade, formatDate } from './utils.js';
+import React, { useId, useMemo, useState } from 'react';
+import { ChevronDown, Clock } from 'lucide-react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
+import { formatDate } from './utils.js';
+import { RepChips, TierBadge, TierLegend, plural } from './ui.jsx';
+
+const chartTooltip = { background: '#13231c', border: '1px solid #6b7f74', borderRadius: 12, color: '#e3f0e8' };
+
+function SessionItem({ sess, expanded, onToggle }) {
+  const panelId = useId();
+  const avg = sess.avgScore || 0;
+  return (
+    <li className="card" style={{ padding: 0, overflow: 'hidden' }}>
+      <h3 style={{ margin: 0 }}>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', padding: '1rem 1.25rem', textAlign: 'left', borderRadius: 'var(--radius-lg)' }}
+        >
+          <span style={{ display: 'flex', flexDirection: 'column', gap: '0.125rem', minWidth: 0 }}>
+            <span style={{ fontFamily: 'var(--font-ui)', fontWeight: 600, fontSize: '1rem' }}>{sess.exercise || 'Workout'}</span>
+            <span className="small text-muted" style={{ fontFamily: 'var(--font-ui)', fontWeight: 400 }}>
+              {formatDate(sess.date)}, {plural(sess.totalReps || 0, 'rep')}, {sess.setsCompleted || 0} of {plural(sess.targetSets || 0, 'set')}
+            </span>
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0 }}>
+            <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem' }}>
+              <span className="nums" style={{ fontFamily: 'var(--font-ui)', fontWeight: 700 }}>{avg}%</span>
+              <TierBadge score={avg} />
+            </span>
+            <ChevronDown size={20} aria-hidden="true" style={{ transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s', color: 'var(--gb-text-dim)' }} />
+          </span>
+        </button>
+      </h3>
+      <div id={panelId} hidden={!expanded} style={{ padding: '0 1.25rem 1.25rem', borderTop: '1px solid var(--gb-outline-dim)' }}>
+        {sess.setHistory?.length ? (
+          <ul className="list">
+            {sess.setHistory.map((set, si) => (
+              <li key={si} className="list-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600 }}>Set {set.setNumber}</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span className="nums">Average {set.avgScore}%</span>
+                    <TierBadge score={set.avgScore} />
+                  </span>
+                </div>
+                {set.repScores?.length ? <RepChips scores={set.repScores} /> : <span className="small text-muted">No reps counted</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="small text-muted" style={{ paddingTop: '1rem' }}>No set details were saved for this workout.</p>
+        )}
+        {sess.compensationCount > 0 && (
+          <p className="small text-dim">{plural(sess.compensationCount, 'form alert')} during this workout.</p>
+        )}
+      </div>
+    </li>
+  );
+}
 
 export default function HistoryTab({ state, dispatch }) {
   const { sessionHistory } = state;
   const [expandedIndex, setExpandedIndex] = useState(null);
   const reversedHistory = useMemo(() => [...sessionHistory].reverse(), [sessionHistory]);
-
   const progressData = useMemo(() => sessionHistory.map((s, i) => ({ session: i + 1, score: s.avgScore || 0 })), [sessionHistory]);
 
   const overallStats = useMemo(() => {
@@ -18,26 +75,35 @@ export default function HistoryTab({ state, dispatch }) {
     return {
       totalReps: sessionHistory.reduce((s, h) => s + (h.totalReps || 0), 0),
       avgScore: Math.round(sessionHistory.reduce((s, h) => s + (h.avgScore || 0), 0) / sessionHistory.length),
-      bestScore: Math.max(...sessionHistory.map(h => h.avgScore || 0)),
+      bestScore: Math.max(...sessionHistory.map((h) => h.avgScore || 0)),
       totalComps: sessionHistory.reduce((s, h) => s + (h.compensationCount || 0), 0),
     };
   }, [sessionHistory]);
 
+  const trendText = useMemo(() => {
+    if (sessionHistory.length < 2) return null;
+    const first = sessionHistory[0].avgScore || 0;
+    const last = sessionHistory[sessionHistory.length - 1].avgScore || 0;
+    const diff = last - first;
+    const direction = diff > 2 ? 'gone up' : diff < -2 ? 'gone down' : 'stayed about the same';
+    return `Your average form score has ${direction}: ${first}% in your first workout, ${last}% in your latest.`;
+  }, [sessionHistory]);
+
   if (sessionHistory.length === 0) {
     return (
-      <div style={{ padding: '2rem 2.5rem 5rem', maxWidth: '1440px', margin: '0 auto' }}>
-        <section style={{ marginBottom: '2rem' }}>
-          <h1 className="font-headline" style={{ fontSize: '2rem', fontWeight: 900, color: 'var(--gb-text)', marginBottom: '0.5rem' }}>Workout History</h1>
-          <p style={{ color: 'var(--gb-text-dim)' }}>Track your progress over time.</p>
-        </section>
-        <div style={{ textAlign: 'center', padding: '6rem 0' }}>
-          <div style={{ width: 80, height: 80, borderRadius: '50%', background: 'var(--gb-surface-highest)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-            <Clock size={36} color="var(--gb-text-muted)" />
+      <div className="page">
+        <header className="page-header">
+          <div>
+            <h1 className="h1">History</h1>
+            <p className="lede">Every workout you finish is saved here, on this device.</p>
           </div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--gb-text)', marginBottom: '0.5rem' }}>No sessions recorded yet</h2>
-          <p style={{ color: 'var(--gb-text-dim)', fontSize: '0.875rem', maxWidth: '400px', margin: '0 auto 1.5rem' }}>Complete your first exercise session to start tracking your progress here.</p>
-          <button className="btn-gradient" onClick={() => dispatch({ type: 'SET_TAB', payload: 'exercises' })} style={{ padding: '0.75rem 2rem', borderRadius: '0.75rem', fontSize: '0.875rem', cursor: 'pointer' }}>
-            Start Your First Session
+        </header>
+        <div className="card" style={{ textAlign: 'center', padding: '3rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+          <Clock size={32} aria-hidden="true" className="text-muted" />
+          <h2 className="h2">No workouts yet</h2>
+          <p className="text-dim" style={{ maxWidth: '36ch' }}>Finish your first exercise to see your scores and progress here.</p>
+          <button type="button" className="btn btn-primary" onClick={() => dispatch({ type: 'SET_TAB', payload: 'exercises' })}>
+            Choose an exercise
           </button>
         </div>
       </div>
@@ -45,110 +111,66 @@ export default function HistoryTab({ state, dispatch }) {
   }
 
   const statItems = [
-    { icon: Dumbbell, label: 'Total Reps', value: overallStats.totalReps, color: '#34d399' },
-    { icon: Target, label: 'Avg Score', value: `${overallStats.avgScore}%`, color: '#2dd4bf' },
-    { icon: Award, label: 'Best Score', value: `${overallStats.bestScore}%`, color: '#fbbf24' },
-    { icon: AlertTriangle, label: 'Compensations', value: overallStats.totalComps, color: '#fb7185' },
+    { label: 'Total reps', value: overallStats.totalReps },
+    { label: 'Average form score', value: `${overallStats.avgScore}%` },
+    { label: 'Best workout', value: `${overallStats.bestScore}%` },
+    { label: 'Form alerts', value: overallStats.totalComps },
   ];
 
   return (
-    <div style={{ padding: '2rem 2.5rem 5rem', maxWidth: '1440px', margin: '0 auto' }}>
-      <section style={{ marginBottom: '2rem' }}>
-        <h1 className="font-headline" style={{ fontSize: '2rem', fontWeight: 900, color: 'var(--gb-text)', marginBottom: '0.5rem' }}>Workout History</h1>
-        <p style={{ color: 'var(--gb-text-dim)' }}>{sessionHistory.length} session{sessionHistory.length !== 1 ? 's' : ''} recorded</p>
-      </section>
+    <div className="page">
+      <header className="page-header">
+        <div>
+          <h1 className="h1">History</h1>
+          <p className="lede">{plural(sessionHistory.length, 'workout')} saved on this device.</p>
+        </div>
+      </header>
 
-      {/* Summary Stats */}
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '2.5rem' }}>
-        {statItems.map(({ icon: Icon, label, value, color }, i) => (
-          <div key={i} className="glass-card" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem', borderRadius: '1rem' }}>
-            <Icon size={20} color={color} />
-            <div>
-              <p className="font-headline" style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--gb-text)' }}>{value}</p>
-              <span style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)' }}>{label}</span>
+      <section aria-labelledby="hist-stats">
+        <h2 id="hist-stats" className="visually-hidden">Totals</h2>
+        <dl className="grid grid-stats">
+          {statItems.map(({ label, value }) => (
+            <div key={label} className="card card-tight stat">
+              <dt className="stat-label">{label}</dt>
+              <dd className="stat-value">{value}</dd>
             </div>
-          </div>
-        ))}
+          ))}
+        </dl>
       </section>
 
-      {/* Progress Chart */}
-      {progressData.length > 1 && (
-        <section className="glass-card" style={{ padding: '1.5rem', marginBottom: '2.5rem', borderRadius: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.5rem' }}>
-            <TrendingUp size={18} color="#4edea3" />
-            <h3 style={{ fontWeight: 700, color: 'var(--gb-text)' }}>Progress Over Time</h3>
-          </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <AreaChart data={progressData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#3c4a42" />
-              <XAxis dataKey="session" stroke="#86948a" fontSize={11} />
-              <YAxis domain={[0, 100]} stroke="#86948a" fontSize={11} />
-              <Tooltip contentStyle={{ background: '#13231c', border: '1px solid #3c4a42', borderRadius: '12px', color: '#d4e7dd' }} />
-              <defs><linearGradient id="hGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#10b981" stopOpacity={0.3} /><stop offset="100%" stopColor="#10b981" stopOpacity={0} /></linearGradient></defs>
-              <Area type="monotone" dataKey="score" stroke="#10b981" strokeWidth={2} fill="url(#hGrad)" dot={{ fill: '#4edea3', r: 3 }} />
-            </AreaChart>
-          </ResponsiveContainer>
+      {trendText && (
+        <section className="card section" aria-labelledby="trend-title">
+          <figure className="chart-figure">
+            <h2 id="trend-title" className="h2">Progress</h2>
+            <figcaption>{trendText}</figcaption>
+            <div aria-hidden="true">
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={progressData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#24372e" />
+                  <XAxis dataKey="session" stroke="#9fada3" fontSize={12} />
+                  <YAxis domain={[0, 100]} ticks={[0, 70, 85, 100]} stroke="#9fada3" fontSize={12} />
+                  <ReferenceLine y={85} stroke="#4edea3" strokeDasharray="4 4" />
+                  <ReferenceLine y={70} stroke="#fbbf24" strokeDasharray="4 4" />
+                  <Tooltip contentStyle={chartTooltip} formatter={(v) => [`${v}%`, 'Average form score']} labelFormatter={(l) => `Workout ${l}`} />
+                  <Line type="monotone" dataKey="score" stroke="#4edea3" strokeWidth={2.5} dot={{ fill: '#4edea3', r: 3 }} isAnimationActive={false} />
+                </LineChart>
+              </ResponsiveContainer>
+              <p className="tiny text-muted">Dashed lines mark the Good (85%) and OK (70%) thresholds.</p>
+            </div>
+          </figure>
         </section>
       )}
 
-      {/* Session List */}
-      <section>
-        <h3 style={{ fontWeight: 700, color: 'var(--gb-text)', marginBottom: '1rem' }}>All Sessions</h3>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          {reversedHistory.map((sess, i) => {
-            const grade = getGrade(sess.avgScore || 0);
-            const isExpanded = expandedIndex === i;
-            return (
-              <div key={i} className="glass-card" style={{ overflow: 'hidden', borderRadius: '1rem' }}>
-                <button
-                  onClick={() => setExpandedIndex(isExpanded ? null : i)}
-                  style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1.25rem', background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit' }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                    <div style={{
-                      width: 40, height: 40, borderRadius: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      background: `linear-gradient(135deg, ${grade.letter === 'A' ? '#34d399, #2dd4bf' : grade.letter === 'B' ? '#2dd4bf, #22d3ee' : '#fbbf24, #f97316'})`,
-                    }}>
-                      <span style={{ fontSize: '0.875rem', fontWeight: 900, color: '#fff' }}>{grade.letter}</span>
-                    </div>
-                    <div style={{ textAlign: 'left' }}>
-                      <p style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--gb-text)' }}>{sess.exercise || 'Session'}</p>
-                      <p style={{ fontSize: '0.7rem', color: 'var(--gb-text-muted)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <Calendar size={12} /> {formatDate(sess.date)} • {sess.totalReps || 0} reps • {sess.setsCompleted || 0}/{sess.targetSets || 0} sets
-                      </p>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <span style={{ fontSize: '1.125rem', fontWeight: 900, color: '#4edea3' }}>{sess.avgScore || 0}%</span>
-                    {isExpanded ? <ChevronUp size={16} color="var(--gb-text-muted)" /> : <ChevronDown size={16} color="var(--gb-text-muted)" />}
-                  </div>
-                </button>
-                {isExpanded && sess.setHistory && (
-                  <div className="animate-fade-in" style={{ padding: '0 1.25rem 1.25rem', borderTop: '1px solid var(--gb-outline-dim)' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginTop: '1rem' }}>
-                      {sess.setHistory.map((set, si) => (
-                        <div key={si} style={{ background: 'rgba(15, 31, 24, 0.5)', borderRadius: '0.75rem', padding: '1rem' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                            <span style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--gb-text-muted)' }}>Set {set.setNumber}</span>
-                            <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#4edea3' }}>{set.avgScore}%</span>
-                          </div>
-                          <div style={{ display: 'flex', gap: '0.375rem', flexWrap: 'wrap' }}>
-                            {set.repScores.map((score, ri) => (
-                              <div key={ri} className={score >= 85 ? 'score-bg-good score-good' : score >= 70 ? 'score-bg-ok score-ok' : 'score-bg-bad score-bad'}
-                                style={{ width: 28, height: 28, borderRadius: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700 }}>
-                                {score}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      <section className="section" aria-labelledby="all-title">
+        <div className="section-head" style={{ flexWrap: 'wrap' }}>
+          <h2 id="all-title" className="h2">All workouts</h2>
+          <TierLegend />
         </div>
+        <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {reversedHistory.map((sess, i) => (
+            <SessionItem key={i} sess={sess} expanded={expandedIndex === i} onToggle={() => setExpandedIndex(expandedIndex === i ? null : i)} />
+          ))}
+        </ul>
       </section>
     </div>
   );

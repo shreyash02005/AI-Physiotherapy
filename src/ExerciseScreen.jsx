@@ -2,9 +2,15 @@
 // VIZO — Exercise Session HUD Screen
 // ============================================================
 import React, { useRef, useEffect, useCallback, useState } from 'react';
-import { Volume2, VolumeX, AlertTriangle, Square, ArrowLeft, Play, Timer } from 'lucide-react';
-import { LANDMARK_CONNECTIONS } from './constants.js';
-import { calculateAngle, getFormScore, getPrimaryAngle, smoothAngle, speak, playChime, cancelAllSpeech } from './utils.js';
+import { Volume2, VolumeX, AlertTriangle, Square, ArrowLeft, Play, Pause, Timer, RotateCcw, Camera } from 'lucide-react';
+import { getTier } from './ui.jsx';
+import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
+import { LANDMARK_CONNECTIONS, MODEL_URL } from './constants.js';
+import { calculateAngle, getFormScore, getPrimaryAngle, smoothAngle, speak, playChime, cancelAllSpeech, enableSpeech } from './utils.js';
+
+// MediaPipe WASM files are copied from node_modules into public/ by
+// scripts/copy-mediapipe-wasm.mjs, so they are served from this site.
+const WASM_BASE_PATH = `${import.meta.env.BASE_URL}mediapipe/wasm`;
 
 // Skeleton drawing colors
 const JOINT_COLORS = { good: '#10b981', moderate: '#f59e0b', poor: '#ef4444' };
@@ -19,8 +25,18 @@ const SLOW_DOWN_THRESHOLD = 1500;
 const SLOW_DOWN_AUDIO_INTERVAL = 8000;
 
 export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, poseLandmarkerRef, animFrameRef, repPhaseRef, lastCompensationTimeRef, frameScoresRef, formScoreRef, compensationAlertRef }) {
-  const { selectedExercise, currentSet, currentRep, customSets, customReps, isMuted, streak, settings } = state;
+  const { selectedExercise, currentSet, currentRep, customSets, customReps, isMuted: sessionMuted, streak, settings } = state;
+  // Voice is off if muted for this session OR turned off in Settings ("AI Voice Coach")
+  const voiceOffInSettings = settings?.audioEnabled === false;
+  const isMuted = sessionMuted || voiceOffInSettings;
   const [hasStarted, setHasStarted] = useState(false);
+  // UI-only state: pausing stops detection (and so rep counting) without touching rep logic
+  const [isPaused, setIsPaused] = useState(false);
+  // Bumped by "Try again" on the camera error card to restart camera + model setup
+  const [retryCount, setRetryCount] = useState(0);
+  // Copies of the per-frame refs, refreshed a few times a second so the HUD is live
+  const [liveScore, setLiveScore] = useState(0);
+  const [liveAlert, setLiveAlert] = useState(null);
   const hasStartedRef = useRef(false);
   const [showSlowDown, setShowSlowDown] = useState(false);
   const compensationTimersRef = useRef({});
@@ -30,6 +46,17 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
   const angleBufferRef = useRef([]);
   const lastSlowDownSpeechRef = useRef(0);
   const slowDownTimerRef = useRef(null);
+  // Live rep count for speech. Updated the moment a rep is counted, so the
+  // spoken "Rep N" never reads a stale value from an old closure.
+  const repCountRef = useRef(currentRep);
+
+  useEffect(() => {
+    repCountRef.current = currentRep;
+  }, [currentRep]);
+
+  useEffect(() => {
+    document.title = `${selectedExercise?.name || 'Workout'} · Set ${currentSet} · VIZO`;
+  }, [selectedExercise, currentSet]);
 
   // Stop camera helper
   const stopCamera = useCallback(() => {
@@ -46,6 +73,9 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
   // Start camera + detection loop on mount
   useEffect(() => {
     let mounted = true;
+    // Speech is switched off whenever a set ends or this screen unmounts.
+    // Switch it back on for this set, or sets 2+ would be silent.
+    enableSpeech();
 
     const startCamera = async () => {
       try {
@@ -57,16 +87,20 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
             height: h || 720,
           },
         });
-        if (videoRef.current && mounted) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.onloadeddata = () => {
-            if (canvasRef.current) {
-              canvasRef.current.width = videoRef.current.videoWidth;
-              canvasRef.current.height = videoRef.current.videoHeight;
-            }
-            startDetectionLoop();
-          };
+        // The screen may have closed while the permission prompt was open.
+        // Stop the camera instead of leaving it running with nothing to show it.
+        if (!mounted || !videoRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
         }
+        videoRef.current.srcObject = stream;
+        videoRef.current.onloadeddata = () => {
+          if (canvasRef.current) {
+            canvasRef.current.width = videoRef.current.videoWidth;
+            canvasRef.current.height = videoRef.current.videoHeight;
+          }
+          startDetectionLoop();
+        };
       } catch (err) {
         dispatch({ type: 'SET_CAMERA_ERROR', payload: err.message || 'Camera access denied' });
       }
@@ -74,7 +108,9 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
 
     const startDetectionLoop = () => {
       const detectPose = () => {
-        if (!mounted || !videoRef.current || !canvasRef.current) {
+        // Screen closed: stop the loop instead of scheduling more frames
+        if (!mounted) return;
+        if (!videoRef.current || !canvasRef.current) {
           animFrameRef.current = requestAnimationFrame(detectPose);
           return;
         }
@@ -116,27 +152,29 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
     const initAndStart = async () => {
       if (!poseLandmarkerRef.current) {
         try {
-          const vision = await import(
-            /* @vite-ignore */
-            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
-          );
-          const fileset = await vision.FilesetResolver.forVisionTasks(
-            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
-          );
-          poseLandmarkerRef.current = await vision.PoseLandmarker.createFromOptions(fileset, {
+          const fileset = await FilesetResolver.forVisionTasks(WASM_BASE_PATH);
+          const landmarker = await PoseLandmarker.createFromOptions(fileset, {
             baseOptions: {
-              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+              modelAssetPath: MODEL_URL,
               delegate: 'GPU',
             },
             runningMode: 'VIDEO',
             numPoses: 1,
           });
+          // If another mount finished loading first, keep that one and free this copy
+          if (poseLandmarkerRef.current) {
+            landmarker.close();
+          } else {
+            poseLandmarkerRef.current = landmarker;
+          }
         } catch (e) {
           console.error('MediaPipe init error:', e);
           dispatch({ type: 'SET_CAMERA_ERROR', payload: 'Failed to load pose detection model' });
           return;
         }
       }
+      // Don't ask for the camera if the screen closed while the model loaded
+      if (!mounted) return;
       await startCamera();
     };
 
@@ -147,7 +185,19 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
       stopCamera();
       cancelAllSpeech();
     };
-  }, []);
+  }, [retryCount]);
+
+  // Refresh the on-screen form score and alert ~5 times a second. The detection
+  // loop writes them to refs every frame, which on its own never re-renders.
+  useEffect(() => {
+    if (!hasStarted || isPaused) return undefined;
+    const id = setInterval(() => {
+      setLiveScore(formScoreRef.current);
+      const a = compensationAlertRef.current;
+      setLiveAlert(a && Date.now() - a.time < 3000 ? a : null);
+    }, 200);
+    return () => clearInterval(id);
+  }, [hasStarted, isPaused, formScoreRef, compensationAlertRef]);
 
   // Draw skeleton on canvas
   const drawSkeleton = useCallback((landmarks, canvas, ctx) => {
@@ -284,8 +334,10 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
         frameScoresRef.current = [];
         angleBufferRef.current = [];
 
-        // Correctly calculate local count for speech feedback
-        const newRepCount = (currentRep || 0) + 1;
+        // Read the live count from the ref, not from this callback's closure,
+        // so the spoken number matches the on-screen number.
+        const newRepCount = repCountRef.current + 1;
+        repCountRef.current = newRepCount;
         speak(`Rep ${newRepCount} of ${customReps}`, 2, isMuted,
           settings?.audioVolume || 0.8, settings?.audioSpeed || 1.0);
 
@@ -352,168 +404,205 @@ export default function ExerciseScreen({ state, dispatch, videoRef, canvasRef, p
     dispatch({ type: 'RESET' });
   };
 
-  const formScore = formScoreRef.current;
-  const alert = compensationAlertRef.current;
-  const showAlert = alert && (Date.now() - alert.time < 3000);
+  const handleStart = () => {
+    hasStartedRef.current = true;
+    setHasStarted(true);
+    setIsPaused(false);
+  };
+
+  // Pause stops pose detection, so no frames reach the rep counter. Resume turns it back on.
+  const handlePause = () => {
+    hasStartedRef.current = false;
+    setIsPaused(true);
+    setLiveAlert(null);
+  };
+
+  const handleRetryCamera = () => {
+    dispatch({ type: 'SET_CAMERA_ERROR', payload: null });
+    setRetryCount((n) => n + 1);
+  };
+
+  // HUD tiers match the skeleton joint colours drawn on the video (80 / 60)
+  const scoreTier = getTier(liveScore, { good: 80, ok: 60 });
+  const tierColor = { good: 'var(--gb-good)', ok: 'var(--gb-ok)', poor: 'var(--gb-poor)' }[scoreTier.key];
+  // A score of 0 means no body has been scored yet, not bad form
+  const noScoreYet = liveScore <= 0;
+  const tierText = noScoreYet ? 'Waiting for you' : { good: 'Good form', ok: 'Adjust your form', poor: 'Needs correction' }[scoreTier.key];
+  const isModelError = /model|pose/i.test(state.cameraError || '');
 
   return (
-    <div className="fixed inset-0 overflow-hidden" style={{ backgroundColor: 'var(--gb-bg)' }}>
-      <video 
-        ref={videoRef} 
-        autoPlay 
-        playsInline 
-        muted 
-        style={{ 
-          position: 'absolute', 
-          width: '1280px', 
-          height: '720px', 
-          opacity: 0, 
-          pointerEvents: 'none' 
-        }} 
+    <div className="hud">
+      <video ref={videoRef} className="hud-video" autoPlay playsInline muted aria-hidden="true" />
+      <canvas
+        ref={canvasRef}
+        className="hud-canvas"
+        role="img"
+        aria-label={`Camera view for ${selectedExercise?.name || 'your exercise'}, with your tracked pose drawn on top`}
       />
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-cover" />
 
-      {/* Camera error */}
-      {state.cameraError && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center" style={{ backgroundColor: 'rgba(7, 22, 16, 0.8)' }}>
-          <div className="glass-panel" style={{ padding: '2rem', maxWidth: '448px', textAlign: 'center' }}>
-            <AlertTriangle size={48} color="#fbbf24" style={{ margin: '0 auto 1rem' }} />
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', marginBottom: '0.5rem' }}>Camera Access Required</h3>
-            <p style={{ color: 'var(--gb-text-dim)' }}>{state.cameraError}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Top-Left: Exercise Info */}
-      <div className="glass-panel animate-fade-in" style={{ position: 'absolute', top: '2rem', left: '2rem', zIndex: 20, padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '280px' }}>
-        <button
-          onClick={handleBackToHome}
-          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--gb-primary)', background: 'none', border: 'none', cursor: 'pointer', marginBottom: '1rem', fontSize: '0.875rem', fontWeight: 700 }}
-        >
-          <ArrowLeft size={18} />
-          Back to Home
-        </button>
-        <span style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em', color: 'var(--gb-text-muted)', opacity: 0.7 }}>Current Exercise</span>
-        <h2 className="font-headline" style={{ fontSize: '1.875rem', fontWeight: 900, color: '#fff', letterSpacing: '-0.01em' }}>
-          {selectedExercise?.name}
-        </h2>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
-          <div>
-            <span style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--gb-text-muted)' }}>Progress</span>
-            <p style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--gb-primary)' }}>Set {currentSet} of {customSets}</p>
-          </div>
-          <div style={{ height: '40px', width: '1px', background: 'rgba(255,255,255,0.1)', margin: '0 0.5rem' }} />
-          <div>
-            <span style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--gb-text-muted)' }}>Rep Count</span>
-            <p className={streak > 3 ? 'animate-streak-pulse' : ''} style={{ fontSize: '2.25rem', fontWeight: 900, color: '#fff', lineHeight: 1 }}>
-              {currentRep}<span style={{ fontSize: '1.125rem', fontWeight: 500, color: 'var(--gb-text-muted)', marginLeft: '0.25rem' }}>/ {customReps}</span>
-            </p>
-          </div>
-        </div>
-        {streak > 3 && (
-          <div style={{ marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.25rem', color: '#fbbf24', fontSize: '0.75rem', fontWeight: 700 }}>
-            🔥 Streak: {streak}
-          </div>
-        )}
+      {/* Screen reader announcements: rep count (polite) */}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {hasStarted && currentRep > 0 ? `Rep ${currentRep} of ${customReps}` : ''}
       </div>
 
-      {/* Top-Right: Volume + Form Quality */}
-      <div style={{ position: 'absolute', top: '2rem', right: '2rem', zIndex: 20, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1rem' }}>
-        <button
-          onClick={() => dispatch({ type: 'TOGGLE_MUTE' })}
-          className="glass-panel"
-          style={{ padding: '0.75rem 1.25rem', borderRadius: '999px', display: 'flex', alignItems: 'center', gap: '0.75rem', color: '#fff', cursor: 'pointer', border: '1px solid rgba(255,255,255,0.1)' }}
-        >
-          {isMuted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-          <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-            {isMuted ? 'Unmute AI' : 'Mute AI'}
+      {/* Top bar: leave, what you're doing, voice */}
+      <header className="hud-top hud-scrim">
+        <button type="button" className="btn btn-secondary" onClick={handleBackToHome} aria-label="Leave workout and go home">
+          <ArrowLeft size={18} aria-hidden="true" />
+          <span className="btn-label">Home</span>
+        </button>
+        <div className="hud-title">
+          <strong>{selectedExercise?.name}</strong>
+          <span>
+            Set {currentSet} of {customSets}
+            {streak > 3 && <> <span aria-hidden="true">🔥</span> {streak} good reps in a row</>}
           </span>
-        </button>
-
-        <div className="glass-panel" style={{ padding: '1.5rem', minWidth: '240px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--gb-text-muted)' }}>Form Quality</span>
-            <span style={{ color: 'var(--gb-primary)', fontWeight: 900, fontSize: '1.125rem' }}>{formScore}%</span>
-          </div>
-          <div style={{ width: '100%', height: '12px', background: 'var(--gb-surface-highest)', borderRadius: '999px', overflow: 'hidden' }}>
-            <div
-              style={{
-                height: '100%',
-                width: `${formScore}%`,
-                background: formScore >= 80 ? 'linear-gradient(90deg, #34d399, #10b981)' : formScore >= 60 ? 'linear-gradient(90deg, #fbbf24, #f59e0b)' : 'linear-gradient(90deg, #fb7185, #f43f5e)',
-                transition: 'width 0.3s ease-out',
-              }}
-            />
-          </div>
-          <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: formScore >= 80 ? '#34d399' : formScore >= 60 ? '#fbbf24' : '#fb7185', animation: 'pulse-glow 2s infinite' }} />
-            <span style={{ fontSize: '0.625rem', color: 'var(--gb-text-dim)', fontWeight: 500 }}>
-              {formScore >= 80 ? 'Optimal Form' : formScore >= 60 ? 'Moderate — Adjust form' : 'Needs Correction'}
-            </span>
-          </div>
         </div>
-      </div>
-
-      {/* Bottom-Center: Compensation Alert */}
-      {showAlert && (
-        <div className="animate-slide-in" style={{ position: 'absolute', bottom: '7rem', left: '50%', transform: 'translateX(-50%)', zIndex: 20, width: '100%', maxWidth: '576px', padding: '0 1rem' }}>
-          <div className="glass-panel animate-bounce-subtle" style={{ border: '1px solid rgba(255,179,175,0.3)', padding: '1rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <div style={{ width: '48px', height: '48px', borderRadius: '0.75rem', background: 'rgba(255,179,175,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <AlertTriangle size={24} color="#ffb3af" />
-            </div>
-            <div>
-              <h4 style={{ color: '#ffb3af', fontWeight: 700, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Compensation Alert</h4>
-              <p style={{ color: '#fff', fontSize: '1.125rem', fontWeight: 500 }}>{alert.message}</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Slow Down Warning */}
-      {showSlowDown && (
-        <div className="animate-fade-in" style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 30 }}>
-          <div className="glass-panel" style={{ border: '1px solid rgba(245,158,11,0.3)', padding: '1.25rem 2rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <Timer size={28} color="#fbbf24" className="animate-pulse" />
-            <div>
-              <h4 style={{ color: '#fbbf24', fontWeight: 700, fontSize: '1rem' }}>Slow Down!</h4>
-              <p style={{ color: 'var(--gb-text-dim)', fontSize: '0.875rem' }}>Control your movement for better form</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Bottom-Right: Session Action */}
-      <div style={{ position: 'absolute', bottom: '3rem', right: '2rem', zIndex: 20, display: 'flex', gap: '1rem' }}>
-        {!hasStarted ? (
-          <button
-            onClick={() => {
-              hasStartedRef.current = true;
-              setHasStarted(true);
-            }}
-            className="animate-pulse-glow"
-            style={{
-              display: 'flex', alignItems: 'center', gap: '0.75rem', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.5)',
-              padding: '1rem 2rem', borderRadius: '999px', cursor: 'pointer', transition: 'all 0.2s', activeScale: '0.95', backdropFilter: 'blur(12px)'
-            }}
-          >
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#4edea3' }} className="animate-pulse" />
-            <span style={{ color: '#fff', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', fontSize: '1rem' }}>Start Exercise</span>
-            <Play size={20} color="#fff" fill="currentColor" />
-          </button>
+        {voiceOffInSettings ? (
+          <span className="tiny text-dim" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+            <VolumeX size={18} aria-hidden="true" /> Voice off in Settings
+          </span>
         ) : (
           <button
-            onClick={handleEndSession}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '0.75rem', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.5)',
-              padding: '1rem 2rem', borderRadius: '999px', cursor: 'pointer', transition: 'all 0.2s', activeScale: '0.95', backdropFilter: 'blur(12px)'
-            }}
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => dispatch({ type: 'TOGGLE_MUTE' })}
+            aria-pressed={sessionMuted}
+            aria-label={sessionMuted ? 'Voice coach muted. Turn voice on' : 'Voice coach on. Mute voice'}
           >
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#f87171' }} className="animate-pulse" />
-            <span style={{ color: '#fff', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', fontSize: '0.875rem' }}>Quit Exercise</span>
-            <Square size={20} color="#fff" />
+            {sessionMuted ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />}
+            <span className="btn-label">{sessionMuted ? 'Voice off' : 'Voice on'}</span>
           </button>
         )}
+      </header>
+
+      {/* Alerts sit at the top, so the body in the middle of the video stays visible */}
+      <div className="hud-alerts">
+        {!hasStarted && !state.cameraError && (
+          <div className="hud-alert" role="status" style={{ borderColor: 'var(--gb-outline)' }}>
+            <Camera size={22} aria-hidden="true" style={{ color: 'var(--gb-primary)' }} />
+            <span>
+              Step back until your whole body is in view, then press Start.
+              <small>Reps are counted only after you press Start.</small>
+            </span>
+          </div>
+        )}
+        {liveAlert && (
+          <div className="hud-alert" role="alert">
+            <AlertTriangle size={22} aria-hidden="true" />
+            <span>{liveAlert.message}</span>
+          </div>
+        )}
+        {showSlowDown && (
+          <div className="hud-alert hud-alert-ok" role="status">
+            <Timer size={22} aria-hidden="true" />
+            <span>
+              Slow down
+              <small>Control the movement for better form</small>
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Bottom dock: reps (the big number), live form score, actions */}
+      <section className="hud-dock hud-scrim" aria-label="Workout controls">
+        <div className="hud-reps">
+          <div>
+            <span className="hud-rep-count" aria-hidden="true">{currentRep}</span>
+            <span className="hud-rep-of" aria-hidden="true"> / {customReps}</span>
+            <span className="hud-rep-label">reps this set</span>
+          </div>
+        </div>
+
+        <div className="hud-score">
+          <div className="hud-score-head">
+            <span className="small text-dim">Form score</span>
+            {isPaused ? (
+              <span className="hud-paused-badge"><Pause size={14} aria-hidden="true" />Paused</span>
+            ) : hasStarted && noScoreYet ? (
+              <span className="small text-dim">Waiting for you</span>
+            ) : hasStarted ? (
+              <span className={`tier tier-${scoreTier.key}`}>
+                <span aria-hidden="true">{scoreTier.symbol}</span>{tierText}
+              </span>
+            ) : null}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <span className="hud-score-value">{hasStarted && !noScoreYet ? `${liveScore}%` : '–'}</span>
+            <div
+              className="meter"
+              style={{ flex: 1 }}
+              role="meter"
+              aria-label="Form score"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={hasStarted ? liveScore : 0}
+              aria-valuetext={hasStarted ? `${liveScore}%, ${tierText}` : 'Not started'}
+            >
+              <span style={{ width: `${hasStarted ? liveScore : 0}%`, background: tierColor }} />
+            </div>
+          </div>
+        </div>
+
+        <div className="hud-actions">
+          {!hasStarted ? (
+            <button type="button" className="btn btn-primary btn-lg" onClick={handleStart}>
+              <Play size={20} fill="currentColor" aria-hidden="true" />
+              Start
+            </button>
+          ) : (
+            <>
+              {isPaused ? (
+                <button type="button" className="btn btn-primary btn-lg" onClick={handleStart}>
+                  <Play size={20} fill="currentColor" aria-hidden="true" />
+                  Resume
+                </button>
+              ) : (
+                <button type="button" className="btn btn-secondary btn-lg" onClick={handlePause}>
+                  <Pause size={20} aria-hidden="true" />
+                  Pause
+                </button>
+              )}
+              <button type="button" className="btn btn-danger btn-lg" onClick={handleEndSession}>
+                <Square size={18} aria-hidden="true" />
+                End workout
+              </button>
+            </>
+          )}
+        </div>
+
+        <p className="hud-note" role="note">
+          VIZO is not medical advice. Check with your physiotherapist or doctor before starting any exercise programme.
+        </p>
+      </section>
+
+      {/* Camera or model error: always offers a way out */}
+      {state.cameraError && (
+        <div className="hud-overlay" role="alertdialog" aria-modal="true" aria-labelledby="hud-error-title" aria-describedby="hud-error-desc">
+          <div className="card">
+            <AlertTriangle size={36} aria-hidden="true" style={{ color: 'var(--gb-ok)' }} />
+            <h2 id="hud-error-title" className="h2">{isModelError ? "Pose tracking didn't load" : 'Camera not available'}</h2>
+            <div id="hud-error-desc" className="text-dim" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <p>
+                {isModelError
+                  ? 'VIZO needs to download its pose model to count reps. Check your internet connection, then try again.'
+                  : "VIZO needs your camera to count reps. Allow camera access for this site in your browser's settings, then try again."}
+              </p>
+              <p className="small text-muted">Browser message: {state.cameraError}</p>
+            </div>
+            <div className="card-actions">
+              <button type="button" className="btn btn-primary" onClick={handleRetryCamera} autoFocus>
+                <RotateCcw size={18} aria-hidden="true" />
+                Try again
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={handleBackToHome}>
+                <ArrowLeft size={18} aria-hidden="true" />
+                Back to home
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

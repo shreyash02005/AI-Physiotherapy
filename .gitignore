@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 
+# MediaPipe WASM, copied from node_modules by scripts/copy-mediapipe-wasm.mjs
+public/mediapipe
+
+# Local audit reports (not committed unless asked)
+ui-audit.md
+security-report.md
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
